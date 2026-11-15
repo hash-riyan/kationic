@@ -31,6 +31,7 @@ interface KpiDetailModalProps {
   inventory: BatchItem[];
   customers: CustomerItem[];
   todaySalesTotal: number;
+  invoices?: any[];
   onOpenSettleModal?: (customer: CustomerItem) => void;
   onOpenMessagingWithCustomer?: (customer: CustomerItem) => void;
 }
@@ -41,6 +42,7 @@ export const KpiDetailModal: React.FC<KpiDetailModalProps> = ({
   inventory,
   customers,
   todaySalesTotal,
+  invoices = [],
   onOpenSettleModal,
   onOpenMessagingWithCustomer
 }) => {
@@ -52,46 +54,54 @@ export const KpiDetailModal: React.FC<KpiDetailModalProps> = ({
 
   if (!type) return null;
 
-  // 1. Sales Data
-  const salesHistory30d = [
-    { date: '13 Nov 2026 (Today)', invoices: 18, cash: 95000, credit: 50200, total: todaySalesTotal, topItem: 'Sona Urea 46%' },
-    { date: '12 Nov 2026', invoices: 22, cash: 115000, credit: 53000, total: 168000, topItem: 'Engro DAP' },
-    { date: '11 Nov 2026', invoices: 16, cash: 85000, credit: 35000, total: 120000, topItem: 'Sona Urea 46%' },
-    { date: '10 Nov 2026', invoices: 19, cash: 90000, credit: 45000, total: 135000, topItem: 'Sarasabz NP' },
-    { date: '09 Nov 2026', invoices: 12, cash: 52000, credit: 32000, total: 84000, topItem: 'Engro DAP' },
-    { date: '08 Nov 2026', invoices: 15, cash: 75000, credit: 37000, total: 112000, topItem: 'Engro Zarkhez SOP' },
-    { date: '07 Nov 2026', invoices: 14, cash: 65000, credit: 33000, total: 98000, topItem: 'Sona Urea 46%' },
-    { date: '06 Nov 2026', invoices: 24, cash: 130000, credit: 62000, total: 192000, topItem: 'Sona Urea 46%' },
-    { date: '05 Nov 2026', invoices: 20, cash: 110000, credit: 48000, total: 158000, topItem: 'Engro DAP' },
-    { date: '04 Nov 2026', invoices: 17, cash: 88000, credit: 42000, total: 130000, topItem: 'Sarasabz NP' },
-  ];
+  // 1. Sales Data dynamically derived from real invoices
+  const dynamicSalesList = React.useMemo(() => {
+    if (invoices && invoices.length > 0) {
+      const grouped: Record<string, { count: number; cash: number; credit: number; total: number; topItem: string }> = {};
+      invoices.forEach(inv => {
+        const d = inv.created_at ? new Date(inv.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Today';
+        if (!grouped[d]) {
+          grouped[d] = { count: 0, cash: 0, credit: 0, total: 0, topItem: 'Fertilizer Sale' };
+        }
+        grouped[d].count += 1;
+        grouped[d].cash += Number(inv.paid_cash) || 0;
+        grouped[d].credit += Number(inv.credit_amount) || 0;
+        grouped[d].total += Number(inv.total_amount) || 0;
+      });
 
-  const salesHistory90d = [
-    ...salesHistory30d,
-    { date: '28 Oct 2026', invoices: 26, cash: 140000, credit: 70000, total: 210000, topItem: 'Engro DAP' },
-    { date: '21 Oct 2026', invoices: 22, cash: 125000, credit: 55000, total: 180000, topItem: 'Sona Urea 46%' },
-    { date: '14 Oct 2026', invoices: 19, cash: 98000, credit: 46000, total: 144000, topItem: 'Engro Zarkhez SOP' },
-    { date: '07 Oct 2026', invoices: 21, cash: 112000, credit: 52000, total: 164000, topItem: 'Sarasabz NP' },
-  ];
+      return Object.entries(grouped).map(([date, val]) => ({
+        date,
+        invoices: val.count,
+        cash: val.cash,
+        credit: val.credit,
+        total: val.total,
+        topItem: val.topItem
+      }));
+    }
 
-  const salesHistoryAllTime = [
-    ...salesHistory90d,
-    { date: 'September 2026 (Monthly Agg)', invoices: 520, cash: 2840000, credit: 1380000, total: 4220000, topItem: 'Sona Urea 46%' },
-    { date: 'August 2026 (Monthly Agg)', invoices: 480, cash: 2650000, credit: 1290000, total: 3940000, topItem: 'Engro DAP' },
-    { date: 'July 2026 (Monthly Agg)', invoices: 510, cash: 2920000, credit: 1420000, total: 4340000, topItem: 'Sona Urea 46%' },
-  ];
+    if (todaySalesTotal > 0) {
+      const todayFormatted = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' (Today)';
+      const cash = Math.round(todaySalesTotal * 0.7);
+      return [{
+        date: todayFormatted,
+        invoices: 1,
+        cash,
+        credit: todaySalesTotal - cash,
+        total: todaySalesTotal,
+        topItem: inventory[0]?.itemAndGrade || 'Fertilizer Counter Sale'
+      }];
+    }
 
-  const currentSalesHistory = salesTimeframe === '30d'
-    ? salesHistory30d
-    : salesTimeframe === '90d'
-    ? salesHistory90d
-    : salesHistoryAllTime;
+    return [];
+  }, [invoices, todaySalesTotal, inventory]);
+
+  const currentSalesHistory = dynamicSalesList;
 
   const totalPeriodSales = currentSalesHistory.reduce((acc, curr) => acc + curr.total, 0);
   const totalPeriodCash = currentSalesHistory.reduce((acc, curr) => acc + curr.cash, 0);
   const totalPeriodCredit = currentSalesHistory.reduce((acc, curr) => acc + curr.credit, 0);
   const totalPeriodInvoices = currentSalesHistory.reduce((acc, curr) => acc + curr.invoices, 0);
-  const avgOrderValue = Math.round(totalPeriodSales / (totalPeriodInvoices || 1));
+  const avgOrderValue = totalPeriodInvoices > 0 ? Math.round(totalPeriodSales / totalPeriodInvoices) : 0;
 
   // 2. Stock Valuation Data
   const stockItemsWithValuation = inventory.map(item => {
@@ -354,7 +364,14 @@ export const KpiDetailModal: React.FC<KpiDetailModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-slate-700 font-medium">
-                      {currentSalesHistory.map((row, idx) => (
+                      {currentSalesHistory.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-12 text-center text-slate-400 text-xs">
+                            No sales transactions recorded in this period yet. Counter sales from POS will appear here.
+                          </td>
+                        </tr>
+                      ) : (
+                        currentSalesHistory.map((row, idx) => (
                         <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 px-4 font-semibold text-slate-900">{row.date}</td>
                           <td className="py-3 px-3 text-center font-mono">
@@ -377,7 +394,8 @@ export const KpiDetailModal: React.FC<KpiDetailModalProps> = ({
                             </span>
                           </td>
                         </tr>
-                      ))}
+                      ))
+                    )}
                     </tbody>
                   </table>
                 </div>
@@ -511,31 +529,39 @@ export const KpiDetailModal: React.FC<KpiDetailModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-slate-700 font-medium">
-                      {filteredStockItems.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900">{item.itemAndGrade}</div>
-                            <span className="text-[10px] text-slate-400">{item.storageLocation} • {item.category}</span>
-                          </td>
-                          <td className="py-3 px-3 font-mono font-semibold text-slate-600">{item.batchNo}</td>
-                          <td className="py-3 px-3 text-center">
-                            <span className="font-bold text-slate-900 font-mono">{item.quantityBags}</span>
-                            <span className="text-[10px] text-slate-400 ml-1">bags</span>
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono text-slate-600">
-                            Rs {item.purchaseCost.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono font-bold text-forest-800">
-                            PKR {item.lockedCapital.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono text-slate-800">
-                            Rs {item.saleRate.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono text-emerald-700 font-bold">
-                            +Rs {item.profitMarginPkr.toLocaleString()}
+                      {filteredStockItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-12 text-center text-slate-400 text-xs">
+                            No stock inventory records available. Register batches in the Inventory tab to view valuation.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredStockItems.map((item, idx) => (
+                          <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-slate-900">{item.itemAndGrade}</div>
+                              <span className="text-[10px] text-slate-400">{item.storageLocation} • {item.category}</span>
+                            </td>
+                            <td className="py-3 px-3 font-mono font-semibold text-slate-600">{item.batchNo}</td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="font-bold text-slate-900 font-mono">{item.quantityBags}</span>
+                              <span className="text-[10px] text-slate-400 ml-1">bags</span>
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-slate-600">
+                              Rs {item.purchaseCost.toLocaleString()}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono font-bold text-forest-800">
+                              PKR {item.lockedCapital.toLocaleString()}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-slate-800">
+                              Rs {item.saleRate.toLocaleString()}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-emerald-700 font-bold">
+                              +Rs {item.profitMarginPkr.toLocaleString()}
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

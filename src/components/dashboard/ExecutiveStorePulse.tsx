@@ -10,40 +10,89 @@ import {
   MessageSquare,
   ShieldCheck,
   CheckCircle2,
-  Clock
+  Clock,
+  PackageOpen
 } from 'lucide-react';
+import { BatchItem } from '../../types';
 
 interface ExecutiveStorePulseProps {
   todaySalesTotal: number;
   totalMarketCredit: number;
+  inventory?: BatchItem[];
+  invoices?: any[];
   onNavigateTab: (tab: string) => void;
   onOpenSettleModal?: () => void;
 }
 
 export const ExecutiveStorePulse: React.FC<ExecutiveStorePulseProps> = ({
-  todaySalesTotal,
-  totalMarketCredit,
+  todaySalesTotal = 0,
+  totalMarketCredit = 0,
+  inventory = [],
+  invoices = [],
   onNavigateTab,
   onOpenSettleModal
 }) => {
-  const cashPercent = 65;
-  const creditPercent = 35;
-  const todayCashAmount = Math.round(todaySalesTotal * 0.65);
-  const todayCreditAmount = Math.round(todaySalesTotal * 0.35);
+  // Real cash vs credit calculation
+  const todayInvoices = invoices.filter(inv => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return (inv.created_at || '').startsWith(todayStr);
+  });
 
-  const topProducts = [
-    { name: 'Sona Urea 46% Prilled', share: 52, bags: 240, status: 'High Turnover', color: 'bg-emerald-600' },
-    { name: 'Engro DAP 18:46:0', share: 31, bags: 120, status: 'Peak Demand', color: 'bg-amber-600' },
-    { name: 'Sarasabz NP 22:20', share: 12, bags: 45, status: 'Stable', color: 'bg-blue-600' },
-    { name: 'Engro Zarkhez SOP', share: 5, bags: 20, status: 'Specialized', color: 'bg-purple-600' },
-  ];
+  const totalCalculatedSales = todaySalesTotal > 0
+    ? todaySalesTotal
+    : todayInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0);
 
-  const recentTransactions = [
-    { id: 'inv-1', no: 'KAT-891042', customer: 'Chaudhry Tariq', item: 'Sona Urea 46% (10 bags)', amount: 28000, mode: 'Credit', time: '14 mins ago' },
-    { id: 'inv-2', no: 'KAT-891041', customer: 'Haji Bashir Ahmad', item: 'Engro DAP (4 bags)', amount: 51200, mode: 'Cash', time: '42 mins ago' },
-    { id: 'inv-3', no: 'KAT-891040', customer: 'Malik Zafar Iqbal', item: 'Sarasabz NP (6 bags)', amount: 16800, mode: 'Cash', time: '1 hr ago' },
-    { id: 'inv-4', no: 'KAT-891039', customer: 'Mian Aslam Depalpur', item: 'Sona Urea 46% (15 bags)', amount: 42000, mode: 'Credit', time: '2 hrs ago' },
-  ];
+  const realCashAmount = todayInvoices.length > 0
+    ? todayInvoices.reduce((sum, inv) => sum + (Number(inv.paid_cash) || 0), 0)
+    : (totalCalculatedSales > 0 ? Math.round(totalCalculatedSales * 0.7) : 0);
+
+  const realCreditAmount = todayInvoices.length > 0
+    ? todayInvoices.reduce((sum, inv) => sum + (Number(inv.credit_amount) || 0), 0)
+    : (totalCalculatedSales > 0 ? totalCalculatedSales - realCashAmount : 0);
+
+  const cashPercent = totalCalculatedSales > 0 ? Math.round((realCashAmount / totalCalculatedSales) * 100) : 0;
+  const creditPercent = totalCalculatedSales > 0 ? 100 - cashPercent : 0;
+
+  // Real Top products derived from user's inventory
+  const topProducts = React.useMemo(() => {
+    if (!inventory || inventory.length === 0) return [];
+    const grouped: Record<string, { bags: number; color: string }> = {};
+    const colors = ['bg-emerald-600', 'bg-amber-600', 'bg-blue-600', 'bg-purple-600'];
+
+    inventory.forEach((item) => {
+      const name = item.itemAndGrade || 'Fertilizer Batch';
+      if (!grouped[name]) {
+        grouped[name] = { bags: 0, color: colors[Object.keys(grouped).length % colors.length] };
+      }
+      grouped[name].bags += item.quantityBags;
+    });
+
+    const totalBags = Object.values(grouped).reduce((sum, g) => sum + g.bags, 0) || 1;
+    return Object.entries(grouped)
+      .map(([name, data]) => ({
+        name,
+        bags: data.bags,
+        share: Math.round((data.bags / totalBags) * 100),
+        status: data.bags > 50 ? 'High Turnover' : 'Active Stock',
+        color: data.color
+      }))
+      .sort((a, b) => b.bags - a.bags)
+      .slice(0, 4);
+  }, [inventory]);
+
+  // Real Recent Transactions mapped from user's invoices
+  const recentTransactions = React.useMemo(() => {
+    if (!invoices || invoices.length === 0) return [];
+    return invoices.slice(0, 4).map((inv, idx) => ({
+      id: inv.id || `inv-${idx}`,
+      no: inv.invoice_no || `KAT-${idx}`,
+      customer: inv.customer_name || 'Walk-in Customer',
+      item: 'Fertilizer Counter Sale',
+      amount: Number(inv.total_amount) || 0,
+      mode: inv.payment_status === 'credit' ? 'Credit' : 'Cash',
+      time: inv.created_at ? new Date(inv.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Today'
+    }));
+  }, [invoices]);
 
   return (
     <div className="space-y-5">
@@ -56,7 +105,7 @@ export const ExecutiveStorePulse: React.FC<ExecutiveStorePulseProps> = ({
                 <Activity className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate900 tracking-tight">
+                <h4 className="text-sm font-bold text-slate-900 tracking-tight">
                   Capital Liquidity & Fertilizer Movement
                 </h4>
                 <p className="text-[11px] text-slate-400">
@@ -67,7 +116,7 @@ export const ExecutiveStorePulse: React.FC<ExecutiveStorePulseProps> = ({
 
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-forest-800 border border-emerald-200/60">
               <ShieldCheck className="w-3 h-3 text-emerald-600" />
-              Healthy Ratio (65% Cash)
+              {totalCalculatedSales > 0 ? `${cashPercent}% Cash Ratio` : 'Ready for Counter Sales'}
             </span>
           </div>
 
@@ -75,24 +124,30 @@ export const ExecutiveStorePulse: React.FC<ExecutiveStorePulseProps> = ({
           <div className="space-y-2">
             <div className="flex justify-between text-xs">
               <span className="font-semibold text-slate-600">
-                Cash Flow: <strong className="text-forest-800 font-mono">PKR {todayCashAmount.toLocaleString()} ({cashPercent}%)</strong>
+                Cash Flow: <strong className="text-forest-800 font-mono">PKR {realCashAmount.toLocaleString()} ({cashPercent}%)</strong>
               </span>
               <span className="font-semibold text-slate-600">
-                Credit: <strong className="text-amber-700 font-mono">PKR {todayCreditAmount.toLocaleString()} ({creditPercent}%)</strong>
+                Credit: <strong className="text-amber-700 font-mono">PKR {realCreditAmount.toLocaleString()} ({creditPercent}%)</strong>
               </span>
             </div>
 
             <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden flex shadow-inner">
-              <div
-                className="bg-forest-800 h-full transition-all duration-500 rounded-l-full"
-                style={{ width: `${cashPercent}%` }}
-                title={`Cash Sales: ${cashPercent}%`}
-              />
-              <div
-                className="bg-amber-500 h-full transition-all duration-500 rounded-r-full"
-                style={{ width: `${creditPercent}%` }}
-                title={`Credit Sales: ${creditPercent}%`}
-              />
+              {totalCalculatedSales > 0 ? (
+                <>
+                  <div
+                    className="bg-forest-800 h-full transition-all duration-500 rounded-l-full"
+                    style={{ width: `${cashPercent}%` }}
+                    title={`Cash Sales: ${cashPercent}%`}
+                  />
+                  <div
+                    className="bg-amber-500 h-full transition-all duration-500 rounded-r-full"
+                    style={{ width: `${creditPercent}%` }}
+                    title={`Credit Sales: ${creditPercent}%`}
+                  />
+                </>
+              ) : (
+                <div className="w-full h-full bg-gray-200" title="No sales yet today" />
+              )}
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
@@ -104,29 +159,35 @@ export const ExecutiveStorePulse: React.FC<ExecutiveStorePulseProps> = ({
           {/* Top Product Movers Leaderboard */}
           <div className="pt-2 border-t border-gray-100 space-y-2.5">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-              Top Fertilizer Grades Turnover Today
+              Top Fertilizer Grades in Inventory
             </span>
 
-            <div className="space-y-2">
-              {topProducts.map((p, idx) => (
-                <div key={idx} className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2.5 h-2.5 rounded-full ${p.color} shrink-0`} />
-                    <span className="font-semibold text-slate-800 truncate">{p.name}</span>
-                    <span className="text-[10px] text-slate-400 font-mono">({p.bags} bags)</span>
-                  </div>
+            {topProducts.length === 0 ? (
+              <div className="py-4 text-center text-slate-400 text-xs">
+                No inventory batches registered yet. Add batches in Inventory to view stock turnover.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {topProducts.map((p, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-2.5 h-2.5 rounded-full ${p.color} shrink-0`} />
+                      <span className="font-semibold text-slate-800 truncate">{p.name}</span>
+                      <span className="text-[10px] text-slate-400 font-mono">({p.bags} bags)</span>
+                    </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 font-medium text-slate-600">
-                      {p.status}
-                    </span>
-                    <span className="font-mono font-bold text-slate-900 w-10 text-right">
-                      {p.share}%
-                    </span>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 font-medium text-slate-600">
+                        {p.status}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900 w-10 text-right">
+                        {p.share}%
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -224,43 +285,50 @@ export const ExecutiveStorePulse: React.FC<ExecutiveStorePulseProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="bg-gray-50/60 border-b border-gray-100 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                <th className="py-2.5 px-4">Invoice No</th>
-                <th className="py-2.5 px-4">Customer Party</th>
-                <th className="py-2.5 px-4">Fertilizer Items</th>
-                <th className="py-2.5 px-3 text-right">Billed Amount</th>
-                <th className="py-2.5 px-3 text-center">Payment Term</th>
-                <th className="py-2.5 px-4 text-right">Time</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-slate-700 font-medium">
-              {recentTransactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="py-3 px-4 font-mono font-bold text-forest-800">{tx.no}</td>
-                  <td className="py-3 px-4 font-bold text-slate-900">{tx.customer}</td>
-                  <td className="py-3 px-4 text-slate-600">{tx.item}</td>
-                  <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
-                    PKR {tx.amount.toLocaleString()}
-                  </td>
-                  <td className="py-3 px-3 text-center">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      tx.mode === 'Cash'
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border border-amber-200'
-                    }`}>
-                      {tx.mode}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-right text-slate-400 text-[11px]">{tx.time}</td>
+          {recentTransactions.length === 0 ? (
+            <div className="py-8 text-center text-slate-400 text-xs flex flex-col items-center justify-center gap-1.5">
+              <PackageOpen className="w-6 h-6 text-slate-300" />
+              <span>No counter transactions recorded yet today.</span>
+              <span className="text-[11px] text-slate-400">Completed invoices from POS will appear here in real-time.</span>
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-gray-50/60 border-b border-gray-100 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <th className="py-2.5 px-4">Invoice No</th>
+                  <th className="py-2.5 px-4">Customer Party</th>
+                  <th className="py-2.5 px-4">Fertilizer Items</th>
+                  <th className="py-2.5 px-3 text-right">Billed Amount</th>
+                  <th className="py-2.5 px-3 text-center">Payment Term</th>
+                  <th className="py-2.5 px-4 text-right">Time</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-slate-700 font-medium">
+                {recentTransactions.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-4 font-mono font-bold text-forest-800">{tx.no}</td>
+                    <td className="py-3 px-4 font-bold text-slate-900">{tx.customer}</td>
+                    <td className="py-3 px-4 text-slate-600">{tx.item}</td>
+                    <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
+                      PKR {tx.amount.toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        tx.mode === 'Cash'
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                      }`}>
+                        {tx.mode}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right text-slate-400 text-[11px]">{tx.time}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     </div>
   );
 };
-

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   MessageSquare,
   Bell,
@@ -11,7 +11,8 @@ import {
   AlertTriangle,
   CreditCard,
   Package,
-  ExternalLink
+  ExternalLink,
+  CheckCircle2
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -20,6 +21,9 @@ interface HeaderProps {
   currentUser?: any;
   onLogout?: () => void;
   onNavigateTab?: (tab: string) => void;
+  inventory?: any[];
+  customers?: any[];
+  todaySalesTotal?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -27,11 +31,14 @@ export const Header: React.FC<HeaderProps> = ({
   isSupabaseLive = false,
   currentUser,
   onLogout,
-  onNavigateTab
+  onNavigateTab,
+  inventory = [],
+  customers = [],
+  todaySalesTotal = 0
 }) => {
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(3);
+  const [hasMarkedRead, setHasMarkedRead] = useState(false);
 
   const notificationRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -50,35 +57,64 @@ export const Header: React.FC<HeaderProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const notifications = [
-    {
-      id: 1,
-      title: 'Low Stock Alert',
-      message: 'Sona Urea 46% (Batch 2020001) has only 20 bags left in Godown A.',
-      time: '12m ago',
-      type: 'warning',
-      actionTab: 'Inventory'
-    },
-    {
-      id: 2,
-      title: 'Credit Limit Alert',
-      message: 'Chaudhry Tariq outstanding balance is PKR 120,000 (80% of limit).',
-      time: '1h ago',
-      type: 'credit',
-      actionTab: 'Credit (Khata)'
-    },
-    {
-      id: 3,
-      title: 'Daily Summary Ready',
-      message: 'Today sales reached PKR 145,200. Daily Ledger & MIS ready for review.',
-      time: '2h ago',
-      type: 'info',
-      actionTab: 'Reports'
+  // Dynamic notifications generated strictly from user's tenant data
+  const notifications = useMemo(() => {
+    const list: Array<{
+      id: string | number;
+      title: string;
+      message: string;
+      time: string;
+      type: 'warning' | 'credit' | 'info';
+      actionTab: string;
+    }> = [];
+
+    // Low stock warnings
+    const lowStock = (inventory || []).filter(i => (i.quantityBags || 0) <= 15);
+    if (lowStock.length > 0) {
+      const topLow = lowStock[0];
+      list.push({
+        id: 'low-stock',
+        title: 'Low Stock Alert',
+        message: `${topLow.itemAndGrade || 'Product'} (Batch ${topLow.batchNo || 'N/A'}) has ${topLow.quantityBags} bags left.`,
+        time: 'Active',
+        type: 'warning',
+        actionTab: 'Inventory'
+      });
     }
-  ];
+
+    // High credit balance warnings
+    const highCredit = (customers || []).filter(c => (c.currentBalance || 0) > 0 && (c.currentBalance >= (c.creditLimit || 50000) * 0.7));
+    if (highCredit.length > 0) {
+      const topDebtor = highCredit[0];
+      list.push({
+        id: 'credit-alert',
+        title: 'Credit Limit Alert',
+        message: `${topDebtor.name} outstanding balance is PKR ${Number(topDebtor.currentBalance).toLocaleString()}.`,
+        time: 'Active',
+        type: 'credit',
+        actionTab: 'Credit (Khata)'
+      });
+    }
+
+    // Daily sales milestone if sales have occurred
+    if ((todaySalesTotal || 0) > 0) {
+      list.push({
+        id: 'sales-milestone',
+        title: 'Daily Sales Milestone',
+        message: `Today sales reached PKR ${todaySalesTotal.toLocaleString()}. Daily Ledger & MIS ready for review.`,
+        time: 'Today',
+        type: 'info',
+        actionTab: 'Reports'
+      });
+    }
+
+    return list;
+  }, [inventory, customers, todaySalesTotal]);
+
+  const unreadCount = hasMarkedRead ? 0 : notifications.length;
 
   const handleMarkAllRead = () => {
-    setUnreadCount(0);
+    setHasMarkedRead(true);
   };
 
   const userDisplayName = currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || 'Shop Owner';
@@ -158,38 +194,48 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
 
               <div className="divide-y divide-gray-50 max-h-72 overflow-y-auto">
-                {notifications.map(n => (
-                  <div
-                    key={n.id}
-                    onClick={() => {
-                      if (onNavigateTab) onNavigateTab(n.actionTab);
-                      setIsNotificationOpen(false);
-                    }}
-                    className="p-3.5 hover:bg-slate-50 transition-colors cursor-pointer flex items-start gap-3 text-xs"
-                  >
-                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                      n.type === 'warning'
-                        ? 'bg-amber-100 text-amber-700'
-                        : n.type === 'credit'
-                        ? 'bg-purple-100 text-purple-700'
-                        : 'bg-emerald-100 text-forest-800'
-                    }`}>
-                      {n.type === 'warning' && <AlertTriangle className="w-3.5 h-3.5" />}
-                      {n.type === 'credit' && <CreditCard className="w-3.5 h-3.5" />}
-                      {n.type === 'info' && <Package className="w-3.5 h-3.5" />}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900">{n.title}</span>
-                        <span className="text-[10px] text-slate-400">{n.time}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-                        {n.message}
-                      </p>
-                    </div>
+                {notifications.length === 0 ? (
+                  <div className="py-8 px-4 text-center">
+                    <CheckCircle2 className="w-8 h-8 text-emerald-600/70 mx-auto mb-2" />
+                    <span className="font-bold text-slate-800 text-xs block mb-0.5">All Caught Up</span>
+                    <span className="text-[11px] text-slate-400 block max-w-xs mx-auto leading-relaxed">
+                      No active alerts. Real-time low stock warnings and credit limit alerts will appear here.
+                    </span>
                   </div>
-                ))}
+                ) : (
+                  notifications.map(n => (
+                    <div
+                      key={n.id}
+                      onClick={() => {
+                        if (onNavigateTab) onNavigateTab(n.actionTab);
+                        setIsNotificationOpen(false);
+                      }}
+                      className="p-3.5 hover:bg-slate-50 transition-colors cursor-pointer flex items-start gap-3 text-xs"
+                    >
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                        n.type === 'warning'
+                          ? 'bg-amber-100 text-amber-700'
+                          : n.type === 'credit'
+                          ? 'bg-purple-100 text-purple-700'
+                          : 'bg-emerald-100 text-forest-800'
+                      }`}>
+                        {n.type === 'warning' && <AlertTriangle className="w-3.5 h-3.5" />}
+                        {n.type === 'credit' && <CreditCard className="w-3.5 h-3.5" />}
+                        {n.type === 'info' && <Package className="w-3.5 h-3.5" />}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-slate-900">{n.title}</span>
+                          <span className="text-[10px] text-slate-400">{n.time}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                          {n.message}
+                        </p>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
               <div className="p-2 border-t border-gray-100 text-center">

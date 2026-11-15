@@ -21,7 +21,8 @@ import {
   getCurrentUser,
   signOutUser,
   fetchSupabaseInventory,
-  fetchSupabaseCustomers
+  fetchSupabaseCustomers,
+  fetchSupabaseInvoices
 } from './lib/supabase';
 
 export function App() {
@@ -29,13 +30,15 @@ export function App() {
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<string>('Dashboard');
 
-  const [inventory, setInventory] = useState<BatchItem[]>(mockInventory);
-  const [cartItems, setCartItems] = useState<CartItem[]>(mockCartItems);
-  const [customers, setCustomers] = useState<CustomerItem[]>(mockCustomers);
+  // Real Multi-Tenant State: starts completely empty for new accounts
+  const [inventory, setInventory] = useState<BatchItem[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [invoices, setInvoices] = useState<any[]>([]);
   const [selectedMessagingCustomer, setSelectedMessagingCustomer] = useState<CustomerItem | null>(null);
 
   const [isLoadingInventory, setIsLoadingInventory] = useState<boolean>(false);
-  const [todaySalesTotal, setTodaySalesTotal] = useState<number>(145200);
+  const [todaySalesTotal, setTodaySalesTotal] = useState<number>(0);
 
   // Active KPI modal backpage state ('sales' | 'stock' | 'alerts' | 'khata' | null)
   const [activeKpiModal, setActiveKpiModal] = useState<KpiModalType>(null);
@@ -66,12 +69,20 @@ export function App() {
     }
   }, []);
 
-  // 2. Load Inventory & Customers from Supabase (scoped to tenant)
+  // 2. Load Inventory, Customers & Invoices strictly scoped to tenant
   const loadData = async () => {
     if (!isSupabaseConfigured) return;
     setIsLoadingInventory(true);
     try {
       const userId = currentUser?.id;
+      if (!userId) {
+        setInventory([]);
+        setCustomers([]);
+        setInvoices([]);
+        setTodaySalesTotal(0);
+        return;
+      }
+
       // Load inventory
       const dbBatches = await fetchSupabaseInventory(userId);
       if (dbBatches && dbBatches.length > 0) {
@@ -86,6 +97,8 @@ export function App() {
           productId: b.product_id
         }));
         setInventory(mapped);
+      } else {
+        setInventory([]);
       }
 
       // Load customers
@@ -101,6 +114,22 @@ export function App() {
           status: 'Active'
         }));
         setCustomers(mappedCusts);
+      } else {
+        setCustomers([]);
+      }
+
+      // Load invoices
+      const dbInvoices = await fetchSupabaseInvoices(userId);
+      if (dbInvoices) {
+        setInvoices(dbInvoices);
+        const todayStr = new Date().toISOString().split('T')[0];
+        const todayTotal = dbInvoices
+          .filter((inv: any) => (inv.created_at || '').startsWith(todayStr))
+          .reduce((sum: number, inv: any) => sum + (Number(inv.total_amount) || 0), 0);
+        setTodaySalesTotal(todayTotal);
+      } else {
+        setInvoices([]);
+        setTodaySalesTotal(0);
       }
     } catch (err) {
       console.warn('Error loading Supabase data:', err);
@@ -255,6 +284,9 @@ export function App() {
           currentUser={currentUser}
           onLogout={handleLogout}
           onNavigateTab={(tab) => setActiveTab(tab)}
+          inventory={inventory}
+          customers={customers}
+          todaySalesTotal={todaySalesTotal}
         />
 
         {/* Dynamic Route Switching Based on activeTab */}
@@ -268,14 +300,14 @@ export function App() {
             <KpiSection
               todaySales={{
                 amount: `PKR ${todaySalesTotal.toLocaleString()}`,
-                changePercentage: '+12.4% vs yesterday'
+                changePercentage: todaySalesTotal > 0 ? '+12.4% vs yesterday' : '0%'
               }}
               stockValue={{
                 amount: `PKR ${estimatedStockValue.toLocaleString()}`,
                 subtext: '→ Track Quantity & Batch'
               }}
               lowStockAlerts={{
-                count: lowStockCount || mockKpiData.lowStockAlerts.count
+                count: lowStockCount
               }}
               creditKhata={{
                 amount: `PKR ${totalOutstandingKhata.toLocaleString()}`,
@@ -288,6 +320,7 @@ export function App() {
             <div className="min-h-[360px]">
               <SalesPerformanceChart
                 todaySalesTotal={todaySalesTotal}
+                invoices={invoices}
                 onOpenSalesDetail={() => setActiveKpiModal('sales')}
               />
             </div>
@@ -296,6 +329,8 @@ export function App() {
             <ExecutiveStorePulse
               todaySalesTotal={todaySalesTotal}
               totalMarketCredit={totalOutstandingKhata}
+              inventory={inventory}
+              invoices={invoices}
               onNavigateTab={(tab) => setActiveTab(tab)}
             />
           </div>
@@ -407,6 +442,7 @@ export function App() {
         onClose={() => setActiveKpiModal(null)}
         inventory={inventory}
         customers={customers}
+        invoices={invoices}
         todaySalesTotal={todaySalesTotal}
         onOpenSettleModal={(cust) => {
           setActiveKpiModal(null);

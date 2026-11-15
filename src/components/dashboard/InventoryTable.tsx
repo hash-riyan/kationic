@@ -10,7 +10,8 @@ import {
   FileSpreadsheet,
   Barcode,
   Printer,
-  X
+  X,
+  Package
 } from 'lucide-react';
 import { BatchItem } from '../../types';
 import { formatDisplayId } from '../../lib/supabase';
@@ -151,7 +152,22 @@ export const InventoryTable: React.FC<InventoryTableProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs text-slate-700 font-medium">
-              {filteredItems.map((row, index) => {
+              {filteredItems.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-16 text-center text-slate-400 text-xs">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <Package className="w-8 h-8 text-slate-300" />
+                      <span className="font-semibold text-slate-600">
+                        {statusFilter !== 'All' ? `No batches matching status "${statusFilter}".` : 'No inventory batches registered yet.'}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {statusFilter !== 'All' ? 'Try changing your status filter.' : 'Click "Add Product" to register your initial fertilizer stock.'}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filteredItems.map((row, index) => {
                 const isRunning = row.status === 'Running';
                 const isAdded = addedBatchId === row.id;
                 const cleanDisplayId = formatDisplayId(row.id, index);
@@ -234,7 +250,7 @@ export const InventoryTable: React.FC<InventoryTableProps> = ({
                     </td>
                   </tr>
                 );
-              })}
+              }))}
             </tbody>
           </table>
         )}

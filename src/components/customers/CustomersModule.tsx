@@ -338,7 +338,22 @@ export const CustomersModule: React.FC<CustomersModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs text-slate-700 font-medium">
-              {filtered.map((cust, idx) => {
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-16 text-center text-slate-400 text-xs">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <Users className="w-8 h-8 text-slate-300" />
+                      <span className="font-semibold text-slate-600">
+                        {search ? `No customer parties matching "${search}".` : 'No customer records registered yet.'}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {search ? 'Try adjusting your search criteria.' : 'Click "Add Customer" to create your first party account.'}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((cust, idx) => {
                 const displayId = formatDisplayId(cust.id, idx);
                 const percentUsed = Math.round((cust.currentBalance / (cust.creditLimit || 1)) * 100);
                 const isOverLimit = cust.currentBalance > cust.creditLimit;
@@ -391,7 +406,7 @@ export const CustomersModule: React.FC<CustomersModuleProps> = ({
                     </td>
                   </tr>
                 );
-              })}
+              }))}
             </tbody>
           </table>
         </div>

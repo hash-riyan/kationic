@@ -355,54 +355,67 @@ export async function signOutUser(): Promise<void> {
 // ==============================================================================
 
 /**
- * Fetch inventory batches joined with products (scoped to user session)
+ * Resolves the authenticated Supabase user ID with explicit fallback
+ */
+export async function getActiveUserId(fallbackUserId?: string): Promise<string | null> {
+  if (fallbackUserId && typeof fallbackUserId === 'string' && fallbackUserId.trim() !== '') {
+    return fallbackUserId;
+  }
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user?.id) return user.id;
+  } catch {
+    // Ignore auth lookup errors
+  }
+  return null;
+}
+
+/**
+ * Fetch inventory batches joined with products (strictly scoped to user session)
  */
 export async function fetchSupabaseInventory(userId?: string): Promise<DbBatch[] | null> {
-  if (!isSupabaseConfigured) return null;
+  if (!isSupabaseConfigured) return [];
   try {
-    let query = supabase
+    const targetUserId = await getActiveUserId(userId);
+    if (!targetUserId) return [];
+
+    const { data, error } = await supabase
       .from('inventory_batches')
       .select('*, products(*)')
+      .eq('user_id', targetUserId)
       .order('expiry_date', { ascending: true });
-
-    if (userId) {
-      query = query.or(`user_id.eq.${userId},user_id.is.null`);
-    }
-
-    const { data, error } = await query;
 
     if (error) {
       console.warn('Supabase fetch inventory error:', error.message);
-      return null;
+      return [];
     }
-    return data as DbBatch[];
+    return (data || []) as DbBatch[];
   } catch (err) {
     console.warn('Failed to connect to Supabase:', err);
-    return null;
+    return [];
   }
 }
 
 /**
- * Fetch products list
+ * Fetch products list (strictly scoped to user session)
  */
 export async function fetchSupabaseProducts(userId?: string): Promise<DbProduct[] | null> {
-  if (!isSupabaseConfigured) return null;
+  if (!isSupabaseConfigured) return [];
   try {
-    let query = supabase
+    const targetUserId = await getActiveUserId(userId);
+    if (!targetUserId) return [];
+
+    const { data, error } = await supabase
       .from('products')
       .select('*')
+      .eq('user_id', targetUserId)
       .order('name');
 
-    if (userId) {
-      query = query.or(`user_id.eq.${userId},user_id.is.null`);
-    }
-
-    const { data, error } = await query;
     if (error) throw error;
-    return data as DbProduct[];
+    return (data || []) as DbProduct[];
   } catch (err) {
     console.warn('Failed to fetch products from Supabase:', err);
-    return null;
+    return [];
   }
 }
 
@@ -410,12 +423,15 @@ export async function fetchSupabaseProducts(userId?: string): Promise<DbProduct[
  * Create a new Product and its initial Inventory Batch in Supabase
  */
 export async function createProductAndBatch(payload: NewProductBatchPayload): Promise<{ success: boolean; data?: any; error?: string }> {
+  const targetUserId = await getActiveUserId(payload.user_id);
+
   if (!isSupabaseConfigured) {
     return {
       success: true,
       data: {
         id: `local-batch-${Date.now()}`,
         product_id: `local-prod-${Date.now()}`,
+        user_id: targetUserId || 'local-user',
         batch_no: payload.batch_no,
         storage_location: payload.storage_location,
         quantity_bags: payload.quantity_bags,
@@ -434,12 +450,17 @@ export async function createProductAndBatch(payload: NewProductBatchPayload): Pr
     };
   }
 
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
+  }
+
   try {
     let productId: string;
     const { data: existingProd } = await supabase
       .from('products')
       .select('id')
       .eq('name', payload.name)
+      .eq('user_id', targetUserId)
       .maybeSingle();
 
     if (existingProd) {
@@ -452,7 +473,7 @@ export async function createProductAndBatch(payload: NewProductBatchPayload): Pr
           grade: payload.grade,
           category: payload.category || 'Fertilizer',
           barcode: payload.barcode || `EAN-${Date.now().toString().slice(-8)}`,
-          user_id: payload.user_id || null
+          user_id: targetUserId
         })
         .select('id')
         .single();
@@ -473,7 +494,7 @@ export async function createProductAndBatch(payload: NewProductBatchPayload): Pr
         sale_price: payload.sale_price,
         expiry_date: payload.expiry_date || null,
         status,
-        user_id: payload.user_id || null
+        user_id: targetUserId
       })
       .select('*, products(*)')
       .single();
@@ -492,9 +513,14 @@ export async function createProductAndBatch(payload: NewProductBatchPayload): Pr
  */
 export async function createSupabaseInvoice(payload: CreateInvoicePayload) {
   const invoice_no = `KAT-${Date.now().toString().slice(-6)}`;
+  const targetUserId = await getActiveUserId(payload.user_id);
 
   if (!isSupabaseConfigured) {
     return { success: true, offline: true, invoice_no };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.', invoice_no };
   }
 
   try {
@@ -511,7 +537,7 @@ export async function createSupabaseInvoice(payload: CreateInvoicePayload) {
         paid_cash: payload.paid_cash,
         credit_amount: payload.credit_amount,
         payment_status: payload.payment_status,
-        user_id: payload.user_id || null
+        user_id: targetUserId
       })
       .select()
       .single();
@@ -554,34 +580,59 @@ export async function createSupabaseInvoice(payload: CreateInvoicePayload) {
 }
 
 /**
- * Fetch Customers list (scoped to tenant)
+ * Fetch invoices list for current tenant
  */
-export async function fetchSupabaseCustomers(userId?: string): Promise<DbCustomer[] | null> {
-  if (!isSupabaseConfigured) return null;
+export async function fetchSupabaseInvoices(userId?: string): Promise<any[] | null> {
+  if (!isSupabaseConfigured) return [];
   try {
-    let query = supabase
-      .from('customers')
+    const targetUserId = await getActiveUserId(userId);
+    if (!targetUserId) return [];
+
+    const { data, error } = await supabase
+      .from('invoices')
       .select('*')
-      .order('name');
+      .eq('user_id', targetUserId)
+      .order('created_at', { ascending: false });
 
-    if (userId) {
-      query = query.or(`user_id.eq.${userId},user_id.is.null`);
-    }
-
-    const { data, error } = await query;
     if (error) {
-      console.warn('Error fetching customers:', error.message);
-      return null;
+      console.warn('Error fetching invoices:', error.message);
+      return [];
     }
-    return data as DbCustomer[];
+    return data || [];
   } catch (err) {
-    console.warn('Failed to connect to Supabase for customers:', err);
-    return null;
+    console.warn('Failed to fetch invoices:', err);
+    return [];
   }
 }
 
 /**
- * Create a new Customer
+ * Fetch Customers list (strictly scoped to tenant)
+ */
+export async function fetchSupabaseCustomers(userId?: string): Promise<DbCustomer[] | null> {
+  if (!isSupabaseConfigured) return [];
+  try {
+    const targetUserId = await getActiveUserId(userId);
+    if (!targetUserId) return [];
+
+    const { data, error } = await supabase
+      .from('customers')
+      .select('*')
+      .eq('user_id', targetUserId)
+      .order('name');
+
+    if (error) {
+      console.warn('Error fetching customers:', error.message);
+      return [];
+    }
+    return (data || []) as DbCustomer[];
+  } catch (err) {
+    console.warn('Failed to connect to Supabase for customers:', err);
+    return [];
+  }
+}
+
+/**
+ * Create a new Customer (strictly scoped to tenant)
  */
 export async function createSupabaseCustomer(customer: {
   name: string;
@@ -591,6 +642,8 @@ export async function createSupabaseCustomer(customer: {
   opening_balance: number;
   user_id?: string;
 }): Promise<{ success: boolean; data?: any; error?: string }> {
+  const targetUserId = await getActiveUserId(customer.user_id);
+
   if (!isSupabaseConfigured) {
     return {
       success: true,
@@ -601,9 +654,13 @@ export async function createSupabaseCustomer(customer: {
         village: customer.village,
         credit_limit: customer.credit_limit,
         current_balance: customer.opening_balance,
-        user_id: customer.user_id
+        user_id: targetUserId || 'local-user'
       }
     };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
   }
 
   try {
@@ -616,7 +673,7 @@ export async function createSupabaseCustomer(customer: {
         credit_limit: customer.credit_limit,
         opening_balance: customer.opening_balance,
         current_balance: customer.opening_balance,
-        user_id: customer.user_id || null
+        user_id: targetUserId
       })
       .select()
       .single();
@@ -630,23 +687,30 @@ export async function createSupabaseCustomer(customer: {
 }
 
 /**
- * Record Customer Payment (Wasooli)
+ * Record Customer Payment (strictly scoped to tenant)
  */
 export async function recordCustomerPayment(
   customerId: string,
   amount: number,
   paymentMode: string,
-  notes?: string
+  notes?: string,
+  userId?: string
 ): Promise<{ success: boolean; error?: string }> {
   if (!isSupabaseConfigured) {
     return { success: true };
   }
 
   try {
+    const targetUserId = await getActiveUserId(userId);
+    if (!targetUserId) {
+      return { success: false, error: 'Unauthorized: Active user session required.' };
+    }
+
     const { data: customer, error: fetchErr } = await supabase
       .from('customers')
       .select('current_balance')
       .eq('id', customerId)
+      .eq('user_id', targetUserId)
       .single();
 
     if (fetchErr) throw fetchErr;
@@ -656,7 +720,8 @@ export async function recordCustomerPayment(
     const { error: updateErr } = await supabase
       .from('customers')
       .update({ current_balance: newBalance, updated_at: new Date().toISOString() })
-      .eq('id', customerId);
+      .eq('id', customerId)
+      .eq('user_id', targetUserId);
 
     if (updateErr) throw updateErr;
 
