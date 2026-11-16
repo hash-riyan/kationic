@@ -10,7 +10,8 @@ import {
   Settings,
   Zap,
   LogOut,
-  User as UserIcon
+  User as UserIcon,
+  Monitor
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -28,6 +29,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   onLogout
 }) => {
+  // Detect if running as installed Desktop PWA
+  const isDesktopApp = typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as any).standalone === true);
   const menuItems = [
     { name: 'Dashboard', icon: LayoutDashboard },
     { name: 'Inventory', icon: Boxes },
@@ -54,7 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Kationic
           </h1>
           <p className="text-[11px] text-emerald-300/80 font-medium tracking-wide">
-            Fertilizer POS & Khata
+            Fertilizer POS & Ledger
           </p>
         </div>
       </div>
@@ -121,6 +126,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           )}
         </div>
+
+        {/* Desktop App Badge — only visible when installed as PWA */}
+        {isDesktopApp && (
+          <div className="flex items-center gap-1.5 mt-2 px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/20">
+            <Monitor className="w-3 h-3 text-emerald-400 shrink-0" />
+            <span className="text-[10px] text-emerald-300 font-semibold tracking-wide">Desktop App</span>
+            <span className="ml-auto w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          </div>
+        )}
       </div>
     </aside>
   );

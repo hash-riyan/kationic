@@ -30,6 +30,14 @@ export function usePwaInstall() {
       if (isStandalone) {
         setIsInstalled(true);
       }
+
+      // Check for prompt already captured before React mounted (early index.html capture)
+      const earlyPrompt = (window as any).__kationicDeferredInstallPrompt;
+      if (earlyPrompt) {
+        setDeferredPrompt(earlyPrompt);
+        // Clear it so we don't re-read a stale reference
+        (window as any).__kationicDeferredInstallPrompt = null;
+      }
     }
 
     // Capture beforeinstallprompt event
