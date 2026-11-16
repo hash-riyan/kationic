@@ -1,0 +1,32 @@
+{
+  "name": "Kationic - Fertilizer POS & Credit Ledger",
+  "short_name": "Kationic",
+  "description": "Enterprise Point of Sale, Batch Inventory & Customer Credit Ledger for Agri-Input Retailers",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#113E2C",
+  "background_color": "#F8FAF9",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    {
+      "src": "/leaf.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

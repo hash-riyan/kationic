@@ -13,6 +13,7 @@ import { CustomersModule } from './components/customers/CustomersModule';
 import { MessagingModule } from './components/messaging/MessagingModule';
 import { ReportsModule } from './components/reports/ReportsModule';
 import { SettingsModule } from './components/settings/SettingsModule';
+import { LandingPage } from './components/landing/LandingPage';
 import { mockInventory, mockCartItems, mockKpiData, mockCustomers, CustomerItem } from './data/mockData';
 import { BatchItem, CartItem } from './types';
 import {
@@ -28,6 +29,7 @@ import {
 export function App() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+  const [showAuthScreen, setShowAuthScreen] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<string>('Dashboard');
 
   // Real Multi-Tenant State: starts completely empty for new accounts
@@ -148,6 +150,11 @@ export function App() {
   const handleLogout = async () => {
     await signOutUser();
     setCurrentUser(null);
+    setShowAuthScreen(false);
+    setInventory([]);
+    setCustomers([]);
+    setInvoices([]);
+    setTodaySalesTotal(0);
   };
 
   // Add batch to POS Cart
@@ -259,9 +266,20 @@ export function App() {
     );
   }
 
-  // Route Protection: If not logged in, show Auth Page
+  // Route Protection: When logged out, render the Authentic Non-AI Landing Page
   if (!currentUser) {
-    return <AuthPage onAuthSuccess={(user) => setCurrentUser(user)} />;
+    if (showAuthScreen) {
+      return (
+        <AuthPage
+          onAuthSuccess={(user) => {
+            setCurrentUser(user);
+            setShowAuthScreen(false);
+          }}
+          onBackToLanding={() => setShowAuthScreen(false)}
+        />
+      );
+    }
+    return <LandingPage onOpenAuth={() => setShowAuthScreen(true)} />;
   }
 
   return (

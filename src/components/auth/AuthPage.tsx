@@ -25,9 +25,10 @@ import {
 
 interface AuthPageProps {
   onAuthSuccess: (user: any) => void;
+  onBackToLanding?: () => void;
 }
 
-export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
+export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess, onBackToLanding }) => {
   const [isSignUp, setIsSignUp] = useState(false);
   const [isOtpStep, setIsOtpStep] = useState(false);
   const [email, setEmail] = useState('');
@@ -190,7 +191,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen bg-sage-50 flex flex-col justify-center items-center px-4 py-8 select-none font-sans">
+    <div className="min-h-screen bg-sage-50 flex flex-col justify-center items-center px-4 py-8 select-none font-sans relative">
+      {/* Back to Homepage Button (when launched from Landing Page) */}
+      {onBackToLanding && (
+        <button
+          onClick={onBackToLanding}
+          className="absolute top-6 left-6 inline-flex items-center gap-2 text-xs font-semibold text-slate-500 hover:text-forest-800 transition-colors px-3 py-1.5 rounded-xl hover:bg-white/80 border border-transparent hover:border-gray-200"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Homepage</span>
+        </button>
+      )}
+
       {/* Brand Header */}
       <div className="mb-6 flex flex-col items-center text-center">
         <div className="w-14 h-14 rounded-2xl bg-forest-800 flex items-center justify-center text-emerald-400 shadow-md mb-3 ring-4 ring-emerald-500/10">
@@ -198,7 +210,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
         </div>
         <h1 className="text-3xl font-extrabold text-slateText-dark tracking-tight">Kationic</h1>
         <p className="text-xs text-forest-700 font-semibold tracking-wider uppercase mt-1">
-          Fertilizer POS & Khata Management
+          Fertilizer POS & Credit Ledger Management
         </p>
       </div>
 
