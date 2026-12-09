@@ -1,0 +1,1 @@
+export { DailyMisPage } from './Reports';
