@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Plus, PackagePlus, AlertCircle, RefreshCw, Barcode, CheckCircle, Printer } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Plus, PackagePlus, AlertCircle, RefreshCw, CheckCircle } from 'lucide-react';
 import { createProductAndBatch } from '../../lib/supabase';
 import { generateRandomEan13 } from '../../lib/barcode';
 import { BarcodeDisplay } from '../common/BarcodeDisplay';
@@ -8,27 +8,47 @@ interface AddProductModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (newBatch: any) => void;
+  userId?: string;
 }
 
 export const AddProductModal: React.FC<AddProductModalProps> = ({
   isOpen,
   onClose,
-  onSuccess
+  onSuccess,
+  userId
 }) => {
   const [name, setName] = useState('');
   const [grade, setGrade] = useState('');
-  const [category, setCategory] = useState('Nitrogenous');
-  const [batchNo, setBatchNo] = useState(`202${Math.floor(1000 + Math.random() * 9000)}`);
-  const [storageLocation, setStorageLocation] = useState('Multi-locations, A');
-  const [quantityBags, setQuantityBags] = useState<number>(20);
-  const [purchaseRate, setPurchaseRate] = useState<number>(2500);
-  const [salePrice, setSalePrice] = useState<number>(2800);
-  const [expiryDate, setExpiryDate] = useState('2028-12-31');
+  const [category] = useState('Nitrogenous');
+  const [batchNo, setBatchNo] = useState('');
+  const [storageLocation, setStorageLocation] = useState('Main Store');
+  const [quantityBags, setQuantityBags] = useState<number | ''>('');
+  const [purchaseRate, setPurchaseRate] = useState<number | ''>('');
+  const [salePrice, setSalePrice] = useState<number | ''>('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [barcode, setBarcode] = useState(() => generateRandomEan13());
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdBatch, setCreatedBatch] = useState<any | null>(null);
+
+  // Always reset all modal fields to clean empty/defaults every time + Add Product opens
+  useEffect(() => {
+    if (isOpen) {
+      setName('');
+      setGrade('');
+      setBatchNo('');
+      setStorageLocation('Main Store');
+      setQuantityBags('');
+      setPurchaseRate('');
+      setSalePrice('');
+      setExpiryDate('');
+      setBarcode(generateRandomEan13());
+      setCreatedBatch(null);
+      setErrorMsg(null);
+      setLoading(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -38,8 +58,16 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !batchNo) {
+    if (!name.trim() || !batchNo.trim()) {
       setErrorMsg('Please specify product name and batch number.');
+      return;
+    }
+    if (quantityBags === '' || Number(quantityBags) <= 0) {
+      setErrorMsg('Please enter a valid quantity in bags.');
+      return;
+    }
+    if (purchaseRate === '' || salePrice === '') {
+      setErrorMsg('Please enter both purchase rate and sale price.');
       return;
     }
 
@@ -47,16 +75,17 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setErrorMsg(null);
     try {
       const res = await createProductAndBatch({
-        name,
-        grade,
+        name: name.trim(),
+        grade: grade.trim(),
         category,
-        barcode,
-        batch_no: batchNo,
+        barcode: barcode.trim() || generateRandomEan13(),
+        batch_no: batchNo.trim(),
         storage_location: storageLocation,
         quantity_bags: Number(quantityBags),
         purchase_rate: Number(purchaseRate),
         sale_price: Number(salePrice),
-        expiry_date: expiryDate
+        expiry_date: expiryDate,
+        user_id: userId
       });
 
       if (!res.success) {
@@ -64,8 +93,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       } else {
         const fullBatch = {
           ...res.data,
-          name: grade ? `${name} ${grade}` : name,
-          barcode
+          name: grade.trim() ? `${name.trim()} ${grade.trim()}` : name.trim(),
+          barcode: res.data?.products?.barcode || barcode
         };
         setCreatedBatch(fullBatch);
         onSuccess(fullBatch);
@@ -83,7 +112,14 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+    <div
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) {
+          createdBatch ? handleDone() : onClose();
+        }
+      }}
+    >
       <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 border border-gray-100 animate-in fade-in zoom-in-95">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-gray-100">
@@ -101,6 +137,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={createdBatch ? handleDone : onClose}
             className="p-1 rounded-lg hover:bg-gray-100 text-slate-400 hover:text-slate-600"
           >
@@ -134,13 +171,14 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               barcode={barcode}
               productName={createdBatch.name || name}
               batchNo={batchNo}
-              price={salePrice}
+              price={Number(salePrice) || 0}
               width={260}
               height={60}
               showPrintAction={true}
             />
 
             <button
+              type="button"
               onClick={handleDone}
               className="w-full py-2.5 rounded-xl bg-forest-800 hover:bg-forest-900 text-white font-bold text-xs shadow-sm transition-colors"
             >
@@ -183,6 +221,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   required
                   value={batchNo}
                   onChange={(e) => setBatchNo(e.target.value)}
+                  placeholder="e.g. 2026101"
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-1 focus:ring-forest-600 font-mono"
                 />
               </div>
@@ -194,7 +233,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   min="1"
                   required
                   value={quantityBags}
-                  onChange={(e) => setQuantityBags(Number(e.target.value))}
+                  onChange={(e) => setQuantityBags(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="e.g. 50"
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-1 focus:ring-forest-600 font-bold"
                 />
               </div>
@@ -204,11 +244,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                 <select
                   value={storageLocation}
                   onChange={(e) => setStorageLocation(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-1 focus:ring-forest-600"
+                  className="w-full px-2.5 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-1 focus:ring-forest-600 bg-white"
                 >
+                  <option value="Main Store">Main Store</option>
                   <option value="Multi-locations, A">Multi-locations A</option>
                   <option value="Multi-locations, B">Multi-locations B</option>
-                  <option value="Main Store">Main Store</option>
                 </select>
               </div>
             </div>
@@ -218,9 +258,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">Purchase Rate (PKR/bag)</label>
                 <input
                   type="number"
+                  min="0"
                   required
                   value={purchaseRate}
-                  onChange={(e) => setPurchaseRate(Number(e.target.value))}
+                  onChange={(e) => setPurchaseRate(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="e.g. 2500"
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-1 focus:ring-forest-600"
                 />
               </div>
@@ -229,9 +271,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">Sale Price (PKR/bag)</label>
                 <input
                   type="number"
+                  min="0"
                   required
                   value={salePrice}
-                  onChange={(e) => setSalePrice(Number(e.target.value))}
+                  onChange={(e) => setSalePrice(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="e.g. 2800"
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-1 focus:ring-forest-600 font-semibold text-forest-800"
                 />
               </div>
@@ -278,8 +322,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <BarcodeDisplay
                 barcode={barcode}
                 productName={name ? (grade ? `${name} ${grade}` : name) : 'Fertilizer Product'}
-                batchNo={batchNo}
-                price={salePrice}
+                batchNo={batchNo || '000000'}
+                price={Number(salePrice) || 0}
                 width={220}
                 height={46}
                 showDetails={false}

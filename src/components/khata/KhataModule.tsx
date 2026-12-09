@@ -19,11 +19,13 @@ import { formatDisplayId, recordCustomerPayment } from '../../lib/supabase';
 interface KhataModuleProps {
   customers: CustomerItem[];
   onUpdateCustomers: (customers: CustomerItem[]) => void;
+  userId?: string;
 }
 
 export const KhataModule: React.FC<KhataModuleProps> = ({
   customers,
-  onUpdateCustomers
+  onUpdateCustomers,
+  userId
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'All' | 'WithBalance' | 'Cleared'>('WithBalance');
@@ -51,11 +53,15 @@ export const KhataModule: React.FC<KhataModuleProps> = ({
   const debtorCount = customers.filter(c => c.currentBalance > 0).length;
 
   const handleOpenSettleModal = (custId?: string) => {
+    if (customers.length === 0) {
+      alert('No customer accounts registered yet. Add a customer in the Customers tab first.');
+      return;
+    }
     if (custId) {
       setSelectedCustomerId(custId);
       const cust = customers.find(c => c.id === custId);
       if (cust) setAmount(cust.currentBalance);
-    } else if (customers.length > 0) {
+    } else {
       setSelectedCustomerId(customers[0].id);
       setAmount(customers[0].currentBalance);
     }
@@ -72,7 +78,11 @@ export const KhataModule: React.FC<KhataModuleProps> = ({
     setIsSubmitting(true);
     try {
       // 1. Commit settlement to Supabase database
-      await recordCustomerPayment(selectedCustomerId, amount, paymentMode, notes);
+      const res = await recordCustomerPayment(selectedCustomerId, amount, paymentMode, notes, userId);
+      if (!res.success) {
+        alert(`Failed to record payment settlement: ${res.error || 'Unknown error'}`);
+        return;
+      }
 
       // 2. Instantly update local customer state
       const updated = customers.map(c => {
@@ -244,9 +254,11 @@ export const KhataModule: React.FC<KhataModuleProps> = ({
                       <td className="py-3.5 px-4 font-bold text-slate-800">
                         {cust.name}
                       </td>
-                      <td className="py-3.5 px-3 text-slate-500 flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>{cust.village}</span>
+                      <td className="py-3.5 px-3 text-slate-500">
+                        <div className="flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>{cust.village}</span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-3 text-slate-600 font-mono">
                         +{cust.phone}
@@ -284,7 +296,12 @@ export const KhataModule: React.FC<KhataModuleProps> = ({
 
       {/* 3. Settle Payment Modal */}
       {isSettleModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmitting) setIsSettleModalOpen(false);
+          }}
+        >
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 border border-gray-100 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2.5">

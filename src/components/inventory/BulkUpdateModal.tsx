@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Upload,
@@ -7,12 +7,11 @@ import {
   CheckCircle,
   AlertCircle,
   Edit3,
-  Layers,
-  Save,
-  Trash2
+  Save
 } from 'lucide-react';
 import { BatchItem } from '../../types';
 import { generateRandomEan13 } from '../../lib/barcode';
+import { createProductAndBatch, bulkUpdateSupabaseBatches } from '../../lib/supabase';
 
 interface BulkUpdateModalProps {
   isOpen: boolean;
@@ -20,6 +19,7 @@ interface BulkUpdateModalProps {
   inventory: BatchItem[];
   onBulkImport: (newBatches: BatchItem[]) => void;
   onBulkUpdateExisting: (updatedInventory: BatchItem[]) => void;
+  userId?: string;
 }
 
 export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
@@ -27,7 +27,8 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
   onClose,
   inventory,
   onBulkImport,
-  onBulkUpdateExisting
+  onBulkUpdateExisting,
+  userId
 }) => {
   const [activeTab, setActiveTab] = useState<'csv' | 'inline'>('csv');
 
@@ -40,6 +41,14 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
   // In-line Bulk Edit State (clone current inventory)
   const [editableItems, setEditableItems] = useState<BatchItem[]>(inventory);
   const [priceAdjustment, setPriceAdjustment] = useState<number>(0);
+  const [isSavingInline, setIsSavingInline] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setEditableItems(inventory.map(item => ({ ...item })));
+      setCsvError(null);
+    }
+  }, [isOpen, inventory]);
 
   if (!isOpen) return null;
 
@@ -96,12 +105,14 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
 
           dataRows.push({
             id: `bulk-${Date.now()}-${i}-${Math.random().toString().slice(2, 6)}`,
+            productName: name,
+            grade,
             itemAndGrade: grade ? `${name} ${grade}` : name,
             batchNo,
             quantityBags: bags,
             storageLocation: location,
             priceList: `PK${salePrice.toLocaleString()}`,
-            status: bags <= 15 ? 'Running' : 'Active',
+            status: bags <= 0 ? 'Consumed' : bags <= 15 ? 'Running' : 'Active',
             purchaseRate,
             salePrice,
             expiry,
@@ -121,21 +132,107 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
     reader.readAsText(file);
   };
 
-  // 3. Confirm Import
-  const handleConfirmImport = () => {
+  // 3. Confirm Import (persists to Supabase with user_id)
+  const handleConfirmImport = async () => {
     if (parsedRows.length === 0) return;
     setIsImporting(true);
-    setTimeout(() => {
-      onBulkImport(parsedRows);
-      setIsImporting(false);
+    setCsvError(null);
+
+    try {
+      const createdBatches: BatchItem[] = [];
+      for (const row of parsedRows) {
+        const res = await createProductAndBatch({
+          name: row.productName || row.itemAndGrade,
+          grade: row.grade || '',
+          category: 'Fertilizer',
+          barcode: row.barcode,
+          batch_no: row.batchNo,
+          storage_location: row.storageLocation,
+          quantity_bags: Number(row.quantityBags) || 0,
+          purchase_rate: Number(row.purchaseRate) || 0,
+          sale_price: Number(row.salePrice) || 0,
+          expiry_date: row.expiry || '',
+          user_id: userId
+        });
+
+        if (res.success && res.data) {
+          const d = res.data;
+          createdBatches.push({
+            id: d.id,
+            productId: d.product_id,
+            productName: d.products?.name || row.productName,
+            grade: d.products?.grade || row.grade,
+            itemAndGrade: d.products?.name ? `${d.products.name} ${d.products.grade || ''}`.trim() : row.itemAndGrade,
+            batchNo: d.batch_no,
+            quantityBags: d.quantity_bags,
+            storageLocation: d.storage_location,
+            purchaseRate: d.purchase_rate,
+            salePrice: d.sale_price,
+            expiryDate: d.expiry_date,
+            barcode: d.products?.barcode || row.barcode,
+            priceList: d.sale_price ? `PK${Number(d.sale_price).toLocaleString()}` : row.priceList,
+            status: d.status || row.status
+          });
+        } else {
+          setCsvError(res.error || `Failed to import ${row.itemAndGrade}`);
+          setIsImporting(false);
+          return;
+        }
+      }
+
+      onBulkImport(createdBatches);
+      setParsedRows([]);
+      setFileName(null);
       onClose();
-    }, 600);
+    } catch (err: any) {
+      setCsvError(err.message || 'Bulk import failed.');
+    } finally {
+      setIsImporting(false);
+    }
   };
 
-  // 4. Save In-line Bulk Edits
-  const handleSaveInline = () => {
-    onBulkUpdateExisting(editableItems);
-    onClose();
+  // 4. Save In-line Bulk Edits (persists to Supabase with user_id)
+  const handleSaveInline = async () => {
+    setIsSavingInline(true);
+    setCsvError(null);
+    try {
+      const updatesPayload = editableItems.map(item => {
+        const salePriceNum = item.priceList.startsWith('PK')
+          ? parseFloat(item.priceList.replace(/[^0-9.]/g, '')) || 0
+          : item.salePrice || 0;
+        return {
+          id: item.id,
+          quantity_bags: item.quantityBags,
+          storage_location: item.storageLocation,
+          sale_price: salePriceNum
+        };
+      });
+
+      const res = await bulkUpdateSupabaseBatches(updatesPayload, userId);
+      if (!res.success) {
+        setCsvError(res.error || 'Failed to save bulk changes to Supabase.');
+        setIsSavingInline(false);
+        return;
+      }
+
+      const normalizedItems: BatchItem[] = editableItems.map(item => {
+        const salePriceNum = item.priceList.startsWith('PK')
+          ? parseFloat(item.priceList.replace(/[^0-9.]/g, '')) || 0
+          : item.salePrice || 0;
+        return {
+          ...item,
+          salePrice: salePriceNum,
+          status: item.quantityBags <= 0 ? 'Consumed' : item.quantityBags <= 15 ? 'Running' : 'Active'
+        };
+      });
+
+      onBulkUpdateExisting(normalizedItems);
+      onClose();
+    } catch (err: any) {
+      setCsvError(err.message || 'Failed to save bulk changes.');
+    } finally {
+      setIsSavingInline(false);
+    }
   };
 
   // Apply Price Adjustment across all items
@@ -143,12 +240,16 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
     if (!priceAdjustment) return;
     setEditableItems(prev =>
       prev.map(item => {
-        const currentPrice = item.priceList.startsWith('PK')
-          ? parseFloat(item.priceList.replace(/[^0-9]/g, '')) || 2800
-          : 2800;
-        const newPrice = Math.max(100, currentPrice + priceAdjustment);
+        const currentPrice =
+          item.salePrice !== undefined
+            ? item.salePrice
+            : item.priceList.startsWith('PK')
+            ? parseFloat(item.priceList.replace(/[^0-9.]/g, '')) || 0
+            : 0;
+        const newPrice = Math.max(0, currentPrice + priceAdjustment);
         return {
           ...item,
+          salePrice: newPrice,
           priceList: `PK${newPrice.toLocaleString()}`
         };
       })
@@ -193,7 +294,11 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
           </button>
 
           <button
-            onClick={() => setActiveTab('inline')}
+            type="button"
+            onClick={() => {
+              setEditableItems(inventory.map(item => ({ ...item })));
+              setActiveTab('inline');
+            }}
             className={`flex-1 py-2 rounded-xl transition-all flex items-center justify-center gap-2 ${
               activeTab === 'inline'
                 ? 'bg-white text-forest-800 shadow-2xs'
@@ -201,7 +306,7 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
             }`}
           >
             <Edit3 className="w-4 h-4" />
-            <span>Quick Batch Rate & Location Editor</span>
+            <span>Quick Batch Rate & Location Editor ({inventory.length})</span>
           </button>
         </div>
 
@@ -302,6 +407,12 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
             ======================================================== */}
         {activeTab === 'inline' && (
           <div className="flex-1 overflow-y-auto space-y-4 text-xs pr-1">
+            {csvError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{csvError}</span>
+              </div>
+            )}
             {/* Quick Batch Adjustment Tool */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-sage-50/70 rounded-2xl border border-gray-100">
               <span className="font-semibold text-slate-700">Quick Global Price Adjustment:</span>
@@ -324,75 +435,96 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
             </div>
 
             {/* In-line Grid */}
-            <div className="border border-gray-100 rounded-xl overflow-hidden max-h-72 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100 text-[11px] text-slate-400 font-semibold">
-                    <th className="py-2 px-3">Item & Grade</th>
-                    <th className="py-2 px-3">Batch</th>
-                    <th className="py-2 px-3">Quantity (Bags)</th>
-                    <th className="py-2 px-3">Storage Location</th>
-                    <th className="py-2 px-3">Sale Price (PKR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-slate-700">
-                  {editableItems.map((item, index) => {
-                    const priceNum = item.priceList.startsWith('PK')
-                      ? parseFloat(item.priceList.replace(/[^0-9]/g, '')) || 2800
-                      : 2800;
-
-                    return (
-                      <tr key={item.id} className="hover:bg-slate-50/70">
-                        <td className="py-2 px-3 font-semibold text-slate-900">{item.itemAndGrade}</td>
-                        <td className="py-2 px-3 font-mono text-slate-600">{item.batchNo}</td>
-                        <td className="py-2 px-3">
-                          <input
-                            type="number"
-                            min="0"
-                            value={item.quantityBags}
-                            onChange={(e) => {
-                              const newBags = Math.max(0, parseInt(e.target.value, 10) || 0);
-                              setEditableItems(prev =>
-                                prev.map((it, idx) => idx === index ? { ...it, quantityBags: newBags } : it)
-                              );
-                            }}
-                            className="w-20 px-2 py-1 rounded-lg border border-gray-200 font-bold focus:outline-none focus:ring-1 focus:ring-forest-600"
-                          />
-                        </td>
-                        <td className="py-2 px-3">
-                          <select
-                            value={item.storageLocation}
-                            onChange={(e) => {
-                              const newLoc = e.target.value;
-                              setEditableItems(prev =>
-                                prev.map((it, idx) => idx === index ? { ...it, storageLocation: newLoc } : it)
-                              );
-                            }}
-                            className="px-2 py-1 rounded-lg border border-gray-200 bg-white focus:outline-none"
-                          >
-                            <option value="Multi-locations, A">Multi-locations, A</option>
-                            <option value="Multi-locations, B">Multi-locations, B</option>
-                            <option value="Main Store">Main Store</option>
-                          </select>
-                        </td>
-                        <td className="py-2 px-3">
-                          <input
-                            type="number"
-                            value={priceNum}
-                            onChange={(e) => {
-                              const newP = Math.max(0, parseFloat(e.target.value) || 0);
-                              setEditableItems(prev =>
-                                prev.map((it, idx) => idx === index ? { ...it, priceList: `PK${newP.toLocaleString()}` } : it)
-                              );
-                            }}
-                            className="w-28 px-2 py-1 rounded-lg border border-gray-200 font-mono font-bold text-forest-800 focus:outline-none focus:ring-1 focus:ring-forest-600"
-                          />
+            <div className="border border-gray-100 rounded-xl overflow-hidden">
+              <div className="max-h-80 overflow-y-auto overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="bg-gray-50 border-b border-gray-100 text-[11px] text-slate-400 font-semibold">
+                      <th className="py-2 px-3">Item & Grade</th>
+                      <th className="py-2 px-3">Batch</th>
+                      <th className="py-2 px-3">Quantity (Bags)</th>
+                      <th className="py-2 px-3">Storage Location</th>
+                      <th className="py-2 px-3">Sale Price (PKR)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-slate-700">
+                    {editableItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 text-xs">
+                          No inventory batches available yet. Add a product first.
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ) : (
+                      editableItems.map((item, index) => {
+                        const priceNum =
+                          item.salePrice !== undefined
+                            ? item.salePrice
+                            : item.priceList.startsWith('PK')
+                            ? parseFloat(item.priceList.replace(/[^0-9.]/g, '')) || 0
+                            : 0;
+
+                        return (
+                          <tr key={item.id} className="hover:bg-slate-50/70">
+                            <td className="py-2 px-3 font-semibold text-slate-900">{item.itemAndGrade}</td>
+                            <td className="py-2 px-3 font-mono text-slate-600">{item.batchNo}</td>
+                            <td className="py-2 px-3">
+                              <input
+                                type="number"
+                                min="0"
+                                value={item.quantityBags}
+                                onChange={(e) => {
+                                  const newBags = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                  setEditableItems(prev =>
+                                    prev.map((it, idx) => idx === index ? { ...it, quantityBags: newBags } : it)
+                                  );
+                                }}
+                                className="w-20 px-2 py-1 rounded-lg border border-gray-200 font-bold focus:outline-none focus:ring-1 focus:ring-forest-600"
+                              />
+                            </td>
+                            <td className="py-2 px-3">
+                              <select
+                                value={item.storageLocation}
+                                onChange={(e) => {
+                                  const newLoc = e.target.value;
+                                  setEditableItems(prev =>
+                                    prev.map((it, idx) => idx === index ? { ...it, storageLocation: newLoc } : it)
+                                  );
+                                }}
+                                className="px-2 py-1 rounded-lg border border-gray-200 bg-white focus:outline-none"
+                              >
+                                {!['Multi-locations, A', 'Multi-locations, B', 'Main Store'].includes(item.storageLocation) && (
+                                  <option value={item.storageLocation}>{item.storageLocation}</option>
+                                )}
+                                <option value="Main Store">Main Store</option>
+                                <option value="Multi-locations, A">Multi-locations, A</option>
+                                <option value="Multi-locations, B">Multi-locations, B</option>
+                              </select>
+                            </td>
+                            <td className="py-2 px-3">
+                              <input
+                                type="number"
+                                min="0"
+                                value={priceNum}
+                                onChange={(e) => {
+                                  const newP = Math.max(0, parseFloat(e.target.value) || 0);
+                                  setEditableItems(prev =>
+                                    prev.map((it, idx) =>
+                                      idx === index
+                                        ? { ...it, salePrice: newP, priceList: `PK${newP.toLocaleString()}` }
+                                        : it
+                                    )
+                                  );
+                                }}
+                                className="w-28 px-2 py-1 rounded-lg border border-gray-200 font-mono font-bold text-forest-800 focus:outline-none focus:ring-1 focus:ring-forest-600"
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
@@ -418,10 +550,11 @@ export const BulkUpdateModal: React.FC<BulkUpdateModalProps> = ({
           ) : (
             <button
               onClick={handleSaveInline}
-              className="px-5 py-2 rounded-xl bg-forest-800 hover:bg-forest-900 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors"
+              disabled={isSavingInline}
+              className="px-5 py-2 rounded-xl bg-forest-800 hover:bg-forest-900 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm disabled:opacity-50 transition-colors"
             >
               <Save className="w-4 h-4" />
-              <span>Save Bulk Changes</span>
+              <span>{isSavingInline ? 'Saving...' : 'Save Bulk Changes'}</span>
             </button>
           )}
         </div>

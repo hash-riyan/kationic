@@ -120,8 +120,28 @@ export const PosBillingCart: React.FC<PosBillingCartProps> = ({
       discountPercent: 0
     };
 
-    setTabs(prev => [...prev, newTab]);
-    handleSwitchTab(newTabId);
+    // Persist current active tab state before switching to the newly created tab
+    setTabs(prev => [
+      ...prev.map(t =>
+        t.id === activeTabId
+          ? {
+              ...t,
+              customerName,
+              cashHandover,
+              isCashCredit,
+              discountPercent,
+              items
+            }
+          : t
+      ),
+      newTab
+    ]);
+    setActiveTabId(newTabId);
+    setCustomerName(newTab.customerName);
+    setCashHandover(newTab.cashHandover);
+    setIsCashCredit(newTab.isCashCredit);
+    setDiscountPercent(newTab.discountPercent);
+    onUpdateItems([]);
   };
 
   // Close a tab
@@ -591,7 +611,12 @@ export const PosBillingCart: React.FC<PosBillingCartProps> = ({
 
       {/* Invoice Modal for Preview & Printing */}
       {showInvoiceModal && lastInvoiceData && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowInvoiceModal(false);
+          }}
+        >
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 border border-gray-100 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">

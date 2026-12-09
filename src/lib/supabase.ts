@@ -508,6 +508,196 @@ export async function createProductAndBatch(payload: NewProductBatchPayload): Pr
   }
 }
 
+export interface UpdateProductBatchPayload {
+  batchId: string;
+  productId?: string;
+  name: string;
+  grade: string;
+  barcode?: string;
+  batch_no: string;
+  storage_location: string;
+  quantity_bags: number;
+  purchase_rate: number;
+  sale_price: number;
+  expiry_date?: string;
+  user_id?: string;
+}
+
+/**
+ * Update an existing Product & Inventory Batch in Supabase (strictly scoped to tenant)
+ */
+export async function updateProductAndBatch(payload: UpdateProductBatchPayload): Promise<{ success: boolean; data?: any; error?: string }> {
+  const targetUserId = await getActiveUserId(payload.user_id);
+
+  const computedStatus: 'Active' | 'Running' | 'Consumed' =
+    payload.quantity_bags <= 0 ? 'Consumed' : payload.quantity_bags <= 15 ? 'Running' : 'Active';
+
+  if (!isSupabaseConfigured) {
+    return {
+      success: true,
+      data: {
+        id: payload.batchId,
+        product_id: payload.productId,
+        user_id: targetUserId || 'local-user',
+        batch_no: payload.batch_no,
+        storage_location: payload.storage_location,
+        quantity_bags: payload.quantity_bags,
+        purchase_rate: payload.purchase_rate,
+        sale_price: payload.sale_price,
+        expiry_date: payload.expiry_date || '',
+        status: computedStatus,
+        products: {
+          id: payload.productId,
+          name: payload.name,
+          grade: payload.grade,
+          barcode: payload.barcode
+        }
+      }
+    };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+
+    // 1. Update linked product master record if productId is valid UUID
+    const isRealUuid = (v?: string) => Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+    if (isRealUuid(payload.productId)) {
+      const productUpdate: Record<string, any> = {
+        name: payload.name,
+        grade: payload.grade,
+        updated_at: nowIso
+      };
+      if (payload.barcode !== undefined) {
+        productUpdate.barcode = payload.barcode;
+      }
+      const { error: prodErr } = await supabase
+        .from('products')
+        .update(productUpdate)
+        .eq('id', payload.productId!)
+        .eq('user_id', targetUserId);
+
+      if (prodErr) throw prodErr;
+    }
+
+    // 2. Update inventory batch record
+    const { data: batchData, error: batchErr } = await supabase
+      .from('inventory_batches')
+      .update({
+        batch_no: payload.batch_no,
+        storage_location: payload.storage_location || 'Main Store',
+        quantity_bags: payload.quantity_bags,
+        purchase_rate: payload.purchase_rate,
+        sale_price: payload.sale_price,
+        expiry_date: payload.expiry_date || null,
+        status: computedStatus,
+        updated_at: nowIso
+      })
+      .eq('id', payload.batchId)
+      .eq('user_id', targetUserId)
+      .select('*, products(*)')
+      .single();
+
+    if (batchErr) throw batchErr;
+
+    return { success: true, data: batchData };
+  } catch (err: any) {
+    console.error('Error updating product/batch in Supabase:', err);
+    return { success: false, error: err.message || 'Failed to update batch' };
+  }
+}
+
+/**
+ * Delete an Inventory Batch from Supabase (strictly scoped to tenant)
+ */
+export async function deleteInventoryBatch(
+  batchId: string,
+  userId?: string
+): Promise<{ success: boolean; error?: string; isForeignKeyError?: boolean }> {
+  const targetUserId = await getActiveUserId(userId);
+
+  if (!isSupabaseConfigured) {
+    return { success: true };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
+  }
+
+  try {
+    const { error } = await supabase
+      .from('inventory_batches')
+      .delete()
+      .eq('id', batchId)
+      .eq('user_id', targetUserId);
+
+    if (error) {
+      if (error.code === '23503') {
+        return {
+          success: false,
+          isForeignKeyError: true,
+          error: 'This batch has existing sales invoices linked to it and cannot be deleted. You can mark it as Consumed (0 bags) instead.'
+        };
+      }
+      throw error;
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    console.error('Error deleting inventory batch:', err);
+    return { success: false, error: err.message || 'Failed to delete batch' };
+  }
+}
+
+/**
+ * Bulk update existing inventory batches in Supabase (strictly scoped to tenant)
+ */
+export async function bulkUpdateSupabaseBatches(
+  updates: Array<{ id: string; quantity_bags: number; storage_location: string; sale_price: number }>,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const targetUserId = await getActiveUserId(userId);
+
+  if (!isSupabaseConfigured) {
+    return { success: true };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+    const isRealUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+    for (const item of updates) {
+      if (!isRealUuid(item.id)) continue;
+      const status = item.quantity_bags <= 0 ? 'Consumed' : item.quantity_bags <= 15 ? 'Running' : 'Active';
+      const { error } = await supabase
+        .from('inventory_batches')
+        .update({
+          quantity_bags: item.quantity_bags,
+          storage_location: item.storage_location,
+          sale_price: item.sale_price,
+          status,
+          updated_at: nowIso
+        })
+        .eq('id', item.id)
+        .eq('user_id', targetUserId);
+
+      if (error) throw error;
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    console.error('Bulk batch update failed:', err);
+    return { success: false, error: err.message || 'Failed to update batches' };
+  }
+}
+
 /**
  * Service to create an invoice and line items in Supabase with stock deduction
  */
@@ -729,5 +919,94 @@ export async function recordCustomerPayment(
   } catch (err: any) {
     console.error('Failed to record customer payment:', err);
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Update an existing Customer in Supabase (strictly scoped to tenant)
+ */
+export async function updateSupabaseCustomer(customer: {
+  id: string;
+  name: string;
+  phone: string;
+  village: string;
+  credit_limit: number;
+  current_balance: number;
+  user_id?: string;
+}): Promise<{ success: boolean; data?: any; error?: string }> {
+  const targetUserId = await getActiveUserId(customer.user_id);
+
+  if (!isSupabaseConfigured) {
+    return {
+      success: true,
+      data: {
+        id: customer.id,
+        name: customer.name,
+        phone: customer.phone,
+        village: customer.village,
+        credit_limit: customer.credit_limit,
+        current_balance: customer.current_balance,
+        user_id: targetUserId || 'local-user'
+      }
+    };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('customers')
+      .update({
+        name: customer.name,
+        phone: customer.phone,
+        village: customer.village,
+        credit_limit: customer.credit_limit,
+        current_balance: customer.current_balance,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', customer.id)
+      .eq('user_id', targetUserId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err: any) {
+    console.error('Failed to update customer:', err);
+    return { success: false, error: err.message || 'Failed to update customer' };
+  }
+}
+
+/**
+ * Delete a Customer from Supabase (strictly scoped to tenant)
+ */
+export async function deleteSupabaseCustomer(
+  customerId: string,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const targetUserId = await getActiveUserId(userId);
+
+  if (!isSupabaseConfigured) {
+    return { success: true };
+  }
+
+  if (!targetUserId) {
+    return { success: false, error: 'Unauthorized: Active user session required.' };
+  }
+
+  try {
+    const { error } = await supabase
+      .from('customers')
+      .delete()
+      .eq('id', customerId)
+      .eq('user_id', targetUserId);
+
+    if (error) throw error;
+    return { success: true };
+  } catch (err: any) {
+    console.error('Failed to delete customer:', err);
+    return { success: false, error: err.message || 'Failed to delete customer' };
   }
 }
